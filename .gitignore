@@ -1,0 +1,23 @@
+# Dependencies & Build Artifacts
+node_modules/
+dist/
+build/
+coverage/
+.vite/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Logs & Runtime Data
+logs/
+*.log
+tmp/
+.test-repo/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

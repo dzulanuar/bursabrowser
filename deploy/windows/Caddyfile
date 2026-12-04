@@ -1,0 +1,24 @@
+# BursaBrowser Production Reverse Proxy (Caddy 2)
+# Replace files.example.com with your production hostname (or internal TLS cert paths).
+
+files.example.com {
+    # If using internal enterprise PKI instead of ACME, uncomment:
+    # tls C:\BursaBrowser\certs\server.crt C:\BursaBrowser\certs\server.key
+
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    reverse_proxy 127.0.0.1:3000 {
+        # Disable buffering so large streaming & HTTP Range downloads flow immediately
+        flush_interval -1
+        header_up X-Forwarded-Proto {scheme}
+        header_up X-Real-IP {remote_host}
+    }
+}

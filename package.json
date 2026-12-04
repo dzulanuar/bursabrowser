@@ -1,0 +1,28 @@
+{
+  "name": "bursabrowser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "BursaBrowser — Secure Client File Distribution, Folder Management & Audit Platform",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "overrides": {
+    "cookie": "^1.0.2",
+    "light-my-request": "~6.6.0"
+  },
+  "scripts": {
+    "build": "npm run build --workspace=shared && npm run build --workspace=backend && npm run build --workspace=frontend",
+    "typecheck": "npm run build --workspace=shared && npm run typecheck --workspace=backend && npm run typecheck --workspace=frontend",
+    "migrate": "npm run migrate --workspace=backend",
+    "migrate:test": "npm run migrate:test --workspace=backend",
+    "seed": "npm run seed --workspace=backend",
+    "test": "npm run test --workspace=backend",
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend"
+  }
+}
