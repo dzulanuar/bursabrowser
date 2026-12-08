@@ -7,11 +7,12 @@ import {
   FileSearch,
   ScrollText,
   Settings,
-  LogOut,
-  ShieldCheck
+  LogOut
 } from 'lucide-react';
 import type { AuthenticatedUser } from '@bursabrowser/shared';
 import { apiRequest, setCsrfToken } from './api/client';
+import { useBranding } from './branding/BrandingContext';
+import { SystemBrandMark } from './components/SystemBrandMark';
 import { LoginPage } from './components/LoginPage';
 import { ForcePasswordChangeView } from './components/ForcePasswordChangeView';
 import { AdminDashboardPage } from './pages/admin/AdminDashboardPage';
@@ -33,6 +34,7 @@ type AdminTab =
   | 'settings';
 
 export function App() {
+  const { branding } = useBranding();
   const [user, setUser] = useState<AuthenticatedUser | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
   const [checkingAuth, setCheckingAuth] = useState(true);
@@ -103,6 +105,10 @@ export function App() {
 
   const isSuperAdmin = user.role === 'super_admin';
   const canDeleteClients = isSuperAdmin || permissions.includes('clients.delete');
+  const canAssignFolders =
+    isSuperAdmin ||
+    (permissions.includes('folders.assign') &&
+      user.adminCapabilities.canAssignFolders !== false);
 
   const navItems: Array<{
     id: AdminTab;
@@ -159,11 +165,14 @@ export function App() {
     <div className="flex min-h-screen bg-slate-50">
       <aside className="flex w-64 flex-col bg-slate-900 text-slate-100">
         <div className="flex items-center gap-3 border-b border-slate-800 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-blue-600">
-            <ShieldCheck className="h-5 w-5 text-white" />
-          </div>
-          <div>
-            <div className="text-sm font-bold tracking-tight">BursaBrowser</div>
+          <SystemBrandMark
+            systemName={branding.systemName}
+            imageUrl={branding.systemImageUrl}
+          />
+          <div className="min-w-0">
+            <div className="truncate text-sm font-bold tracking-tight">
+              {branding.systemName}
+            </div>
             <div className="text-[11px] text-slate-400">Administrator Portal</div>
           </div>
         </div>
@@ -212,10 +221,12 @@ export function App() {
 
       <main className="flex-1 p-6 lg:p-8 overflow-y-auto">
         {activeTab === 'dashboard' && <AdminDashboardPage />}
-        {activeTab === 'clients' && <ClientsPage canDelete={canDeleteClients} />}
+        {activeTab === 'clients' && (
+          <ClientsPage canDelete={canDeleteClients} canAssignFolders={canAssignFolders} />
+        )}
         {activeTab === 'administrators' && isSuperAdmin && <AdministratorsPage />}
         {activeTab === 'folders' && <FolderPermissionsPage />}
-        {activeTab === 'repository' && <RepositoryPage />}
+        {activeTab === 'repository' && <RepositoryPage isSuperAdmin={isSuperAdmin} />}
         {activeTab === 'logs' && (
           <LogsAndAuditPage
             isSuperAdmin={isSuperAdmin}

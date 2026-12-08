@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import type { Pool } from 'pg';
 import type { AppConfig } from '../config/env.js';
 
 const WINDOWS_RESERVED_NAMES = new Set([
@@ -100,8 +101,13 @@ function realpathNative(targetPath: string): Promise<string> {
 
 export class FilesystemService {
   private readonly ignoredPatterns: RegExp[];
+  private overrideRepoRoot: string | null = null;
+  private repoRootLoadedFromDb = false;
 
-  constructor(private readonly cfg: AppConfig) {
+  constructor(
+    private readonly cfg: AppConfig,
+    private readonly appPool?: Pool
+  ) {
     this.ignoredPatterns = cfg.IGNORED_FILE_PATTERNS.split(',')
       .map((p) => p.trim())
       .filter(Boolean)
@@ -109,7 +115,46 @@ export class FilesystemService {
   }
 
   get repoRoot(): string {
-    return this.cfg.REPO_ROOT;
+    return this.overrideRepoRoot ?? this.cfg.REPO_ROOT;
+  }
+
+  setRepoRootOverride(nextRoot: string | null): void {
+    const trimmed = typeof nextRoot === 'string' ? nextRoot.trim() : '';
+    this.overrideRepoRoot = trimmed ? trimmed : null;
+    this.repoRootLoadedFromDb = true;
+  }
+
+  async refreshRepoRoot(): Promise<string> {
+    if (this.appPool) {
+      try {
+        const res = await this.appPool.query<{ value: unknown }>(
+          `SELECT value FROM app.system_settings WHERE key = 'repo_root' LIMIT 1`
+        );
+        const val = res.rows[0]?.value;
+        this.overrideRepoRoot = typeof val === 'string' && val.trim() ? val.trim() : null;
+      } catch {
+        // Fall back to configured REPO_ROOT if settings table is temporarily unavailable
+      }
+    }
+    this.repoRootLoadedFromDb = true;
+    return this.repoRoot;
+  }
+
+  async getEffectiveRepoRoot(): Promise<string> {
+    if (this.appPool && !this.repoRootLoadedFromDb) {
+      await this.refreshRepoRoot();
+    }
+    return this.repoRoot;
+  }
+
+  async isRepoRootReadable(): Promise<boolean> {
+    const root = await this.getEffectiveRepoRoot();
+    try {
+      await fsp.access(root, fs.constants.R_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   isIgnoredTempFileName(fileName: string): boolean {
@@ -164,8 +209,9 @@ export class FilesystemService {
   }
 
   private async getRepoRootReal(): Promise<string> {
+    const root = await this.getEffectiveRepoRoot();
     try {
-      return await realpathNative(this.cfg.REPO_ROOT);
+      return await realpathNative(root);
     } catch {
       throw new PathSecurityError(
         'REPO_UNAVAILABLE',
@@ -322,7 +368,13 @@ export class FilesystemService {
       parentRelPath: string | null,
       depth: number
     ): Promise<void> => {
-      const dir = await fsp.opendir(currentReal);
+      let dir: fs.Dir;
+      try {
+        dir = await fsp.opendir(currentReal);
+      } catch (err) {
+        if (depth === 0) throw err;
+        return;
+      }
       const children: Array<{ name: string; fullPath: string }> = [];
 
       for await (const entry of dir) {

@@ -206,6 +206,7 @@ export class FolderManagementService {
     }
 
     return {
+      rootPath: await this.filesystem.getEffectiveRepoRoot(),
       currentPath: normalized,
       folders,
       files: listing.files
@@ -220,6 +221,19 @@ export class FolderManagementService {
           inProgressReason: f.inProgressReason
         }))
     };
+  }
+
+  /**
+   * Synchronizes caches, active download sessions, and folder registry after a root folder change.
+   */
+  async onRepoRootChanged(): Promise<void> {
+    this.permissionEval.invalidateAll();
+    await this.appPool.query(
+      `UPDATE app.download_sessions
+       SET revoked_at = NOW()
+       WHERE revoked_at IS NULL AND expires_at > NOW()`
+    );
+    await this.syncRepositoryRegistry();
   }
 
   async getClientFolderTree(
@@ -339,8 +353,9 @@ export class FolderManagementService {
       id: string;
       client_id: string;
       repo_rel_path: string;
+      is_archive: boolean;
     }>(
-      `SELECT id, client_id, repo_rel_path
+      `SELECT id, client_id, repo_rel_path, is_archive
        FROM app.download_sessions
        WHERE revoked_at IS NULL AND expires_at > NOW()
          ${clientId ? 'AND client_id = $1' : ''}`,
@@ -348,6 +363,28 @@ export class FolderManagementService {
     );
 
     for (const row of res.rows) {
+      if (row.is_archive) {
+        const itemsRes = await this.appPool.query<{ repo_rel_path: string }>(
+          `SELECT repo_rel_path FROM app.download_session_items WHERE download_session_id = $1`,
+          [row.id]
+        );
+        let shouldRevoke = itemsRes.rows.length === 0;
+        for (const item of itemsRes.rows) {
+          const ev = await this.permissionEval.evaluateFile(row.client_id, item.repo_rel_path);
+          if (!ev.accessible) {
+            shouldRevoke = true;
+            break;
+          }
+        }
+        if (shouldRevoke) {
+          await this.appPool.query(
+            `UPDATE app.download_sessions SET revoked_at = NOW() WHERE id = $1`,
+            [row.id]
+          );
+        }
+        continue;
+      }
+
       const ev = await this.permissionEval.evaluateFile(row.client_id, row.repo_rel_path);
       if (!ev.accessible) {
         await this.appPool.query(

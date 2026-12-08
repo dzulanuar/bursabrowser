@@ -341,6 +341,79 @@ describe('Phase 2 — Client & Administrator Management (Acceptance Tests A & N)
     await built.app.close();
   });
 
+  it('allows re-adding a client with the same username, email, and clientCode after soft-deletion', async () => {
+    const superAuth = await loginAs(built, 'superadmin_t', 'SuperAdmin!2026');
+
+    const payload = {
+      clientCode: 'CL-REUSE',
+      companyName: 'Reuse Capital Sdn Bhd',
+      contactPerson: 'Farah Ali',
+      email: 'farah@reuse.local',
+      username: 'client_reuse',
+      password: 'ClientReuse!2026',
+      mustChangePassword: false
+    };
+
+    const firstCreate = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/clients',
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken },
+      payload
+    });
+    expect(firstCreate.statusCode).toBe(201);
+    const firstId = firstCreate.json().client.id as string;
+
+    // Duplicate while active is still rejected
+    const dupWhileActive = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/clients',
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken },
+      payload
+    });
+    expect(dupWhileActive.statusCode).toBe(409);
+
+    // Soft-delete the client
+    const delRes = await built.app.inject({
+      method: 'DELETE',
+      url: `/api/v1/admin/clients/${firstId}`,
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken }
+    });
+    expect(delRes.statusCode).toBe(200);
+
+    // Re-adding with the exact same username, email, and clientCode succeeds
+    const secondCreate = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/clients',
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken },
+      payload: {
+        ...payload,
+        password: 'ClientReuseNew!2026'
+      }
+    });
+    expect(secondCreate.statusCode).toBe(201);
+    const secondId = secondCreate.json().client.id as string;
+    expect(secondId).not.toBe(firstId);
+
+    // Re-added client can log in with the new password
+    const newLogin = await loginAs(built, 'client_reuse', 'ClientReuseNew!2026');
+    expect(newLogin.user.clientId).toBe(secondId);
+
+    // Active duplicate check still rejects a second active account with same details
+    const dupSecondActive = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/clients',
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken },
+      payload: {
+        ...payload,
+        clientCode: 'CL-REUSE-2'
+      }
+    });
+    expect(dupSecondActive.statusCode).toBe(409);
+    expect(dupSecondActive.json().error.code).toBe('DUPLICATE_USER');
+
+    await built.app.close();
+  });
+
   it('manages administrators, enforces delegated scope, and protects the last super_admin', async () => {
     const superAuth = await loginAs(built, 'superadmin_t', 'SuperAdmin!2026');
 
@@ -473,6 +546,110 @@ describe('Phase 2 — Client & Administrator Management (Acceptance Tests A & N)
     expect(dashRes.statusCode).toBe(200);
     expect(dashRes.json().clients.total).toBe(2);
     expect(dashRes.json().clients.active).toBe(2);
+
+    await built.app.close();
+  });
+
+  it('surfaces brute-force locked clients in admin endpoints and allows unlocking via active status', async () => {
+    const superAuth = await loginAs(built, 'superadmin_t', 'SuperAdmin!2026');
+
+    const createRes = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/admin/clients',
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken },
+      payload: {
+        clientCode: 'CL-UXERA',
+        companyName: 'Uxera Client',
+        contactPerson: 'Uxera Ops',
+        email: 'ops@uxera.local',
+        username: 'uxera',
+        password: 'UxeraStrong!2026',
+        mustChangePassword: false
+      }
+    });
+    expect(createRes.statusCode).toBe(201);
+    const clientId = createRes.json().client.id as string;
+
+    // Trigger brute-force lockout (5 failed login attempts by default)
+    for (let i = 1; i <= 4; i++) {
+      const bad = await built.app.inject({
+        method: 'POST',
+        url: '/api/v1/auth/login',
+        payload: { identifier: 'uxera', password: 'WrongPassword!' }
+      });
+      expect(bad.statusCode).toBe(401);
+    }
+    const lockRes = await built.app.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { identifier: 'uxera', password: 'WrongPassword!' }
+    });
+    expect(lockRes.statusCode).toBe(423);
+    expect(lockRes.json().error.code).toBe('ACCOUNT_LOCKED');
+
+    // Admin list, status filter, detail, and dashboard summary all report the client as locked
+    const lockedListRes = await built.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/clients?status=locked',
+      headers: { cookie: superAuth.cookie }
+    });
+    expect(lockedListRes.statusCode).toBe(200);
+    expect(lockedListRes.json().items).toHaveLength(1);
+    expect(lockedListRes.json().items[0].id).toBe(clientId);
+    expect(lockedListRes.json().items[0].status).toBe('locked');
+    expect(lockedListRes.json().items[0].failedLoginAttempts).toBe(5);
+    expect(lockedListRes.json().items[0].lockedUntil).toBeTruthy();
+
+    const activeListRes = await built.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/clients?status=active',
+      headers: { cookie: superAuth.cookie }
+    });
+    expect(activeListRes.statusCode).toBe(200);
+    expect(activeListRes.json().items).toHaveLength(0);
+
+    const detailRes = await built.app.inject({
+      method: 'GET',
+      url: `/api/v1/admin/clients/${clientId}`,
+      headers: { cookie: superAuth.cookie }
+    });
+    expect(detailRes.statusCode).toBe(200);
+    expect(detailRes.json().client.status).toBe('locked');
+    expect(detailRes.json().client.failedLoginAttempts).toBe(5);
+    expect(detailRes.json().client.lockedUntil).toBeTruthy();
+
+    const dashLockedRes = await built.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/dashboard/summary',
+      headers: { cookie: superAuth.cookie }
+    });
+    expect(dashLockedRes.statusCode).toBe(200);
+    expect(dashLockedRes.json().clients.locked).toBe(1);
+    expect(dashLockedRes.json().clients.active).toBe(0);
+
+    // Admin unlocks client by setting status to active
+    const unlockRes = await built.app.inject({
+      method: 'POST',
+      url: `/api/v1/admin/clients/${clientId}/status`,
+      headers: { cookie: superAuth.cookie, 'x-csrf-token': superAuth.csrfToken },
+      payload: { status: 'active' }
+    });
+    expect(unlockRes.statusCode).toBe(200);
+    expect(unlockRes.json().client.status).toBe('active');
+    expect(unlockRes.json().client.failedLoginAttempts).toBe(0);
+    expect(unlockRes.json().client.lockedUntil).toBeNull();
+
+    // Dashboard reflects active client and client can log in again
+    const dashUnlockedRes = await built.app.inject({
+      method: 'GET',
+      url: '/api/v1/admin/dashboard/summary',
+      headers: { cookie: superAuth.cookie }
+    });
+    expect(dashUnlockedRes.statusCode).toBe(200);
+    expect(dashUnlockedRes.json().clients.locked).toBe(0);
+    expect(dashUnlockedRes.json().clients.active).toBe(1);
+
+    await loginAs(built, 'uxera', 'UxeraStrong!2026');
 
     await built.app.close();
   });

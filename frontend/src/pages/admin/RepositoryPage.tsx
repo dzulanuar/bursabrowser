@@ -1,13 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Folder, FileText, RefreshCw, EyeOff, Ban, CheckCircle } from 'lucide-react';
+import { Folder, FolderOpen, FileText, RefreshCw, EyeOff, Ban, CheckCircle } from 'lucide-react';
 import type { AdminBrowseResult, GlobalFolderStatus } from '@bursabrowser/shared';
 import { apiRequest, ApiClientError, formatMalaysiaTime } from '../../api/client';
+import { RootFolderPickerModal } from '../../components/RootFolderPickerModal';
 
-export function RepositoryPage() {
+export function RepositoryPage({ isSuperAdmin = false }: { isSuperAdmin?: boolean }) {
   const [currentPath, setCurrentPath] = useState('');
   const [listing, setListing] = useState<AdminBrowseResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [savingRoot, setSavingRoot] = useState(false);
 
   const browse = useCallback(async (targetPath: string) => {
     setLoading(true);
@@ -43,23 +47,62 @@ export function RepositoryPage() {
     }
   };
 
+  const handleChangeRootFolder = async (selectedPath: string) => {
+    setSavingRoot(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await apiRequest('/api/v1/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ settings: { repo_root: selectedPath } })
+      });
+      setPickerOpen(false);
+      setNotice(`Repository root folder updated to ${selectedPath}`);
+      await browse('');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Failed to update root folder.');
+      setPickerOpen(false);
+    } finally {
+      setSavingRoot(false);
+    }
+  };
+
   const parts = currentPath ? currentPath.split('/') : [];
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">File Repository (Read-Only View)</h1>
           <p className="text-sm text-slate-500">
             Live read-only view of discovered folders and files with global visibility controls
           </p>
+          {listing?.rootPath && (
+            <div className="mt-1 text-xs text-slate-500">
+              Root Folder:{' '}
+              <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-slate-700">
+                {listing.rootPath}
+              </code>
+            </div>
+          )}
         </div>
-        <button
-          onClick={() => void browse(currentPath)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
-        >
-          <RefreshCw className="h-4 w-4" /> Rescan
-        </button>
+        <div className="flex items-center gap-2">
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100"
+            >
+              <FolderOpen className="h-4 w-4" /> Set Root Folder
+            </button>
+          )}
+          <button
+            onClick={() => void browse(currentPath)}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-50"
+          >
+            <RefreshCw className="h-4 w-4" /> Rescan
+          </button>
+        </div>
       </div>
 
       <nav className="flex items-center gap-1.5 text-sm text-slate-600">
@@ -82,6 +125,11 @@ export function RepositoryPage() {
       {error && (
         <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-700">
           {error}
+        </div>
+      )}
+      {notice && (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700">
+          {notice}
         </div>
       )}
 
@@ -177,6 +225,17 @@ export function RepositoryPage() {
           </table>
         )}
       </div>
+
+      {isSuperAdmin && (
+        <RootFolderPickerModal
+          isOpen={pickerOpen}
+          initialPath={listing?.rootPath ?? ''}
+          confirmLabel="Set Root Folder"
+          saving={savingRoot}
+          onClose={() => setPickerOpen(false)}
+          onConfirm={handleChangeRootFolder}
+        />
+      )}
     </div>
   );
 }

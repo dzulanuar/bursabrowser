@@ -1,5 +1,18 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Plus, Search, RefreshCw, KeyRound, Ban, CheckCircle, Trash2, LogOut } from 'lucide-react';
+import {
+  Plus,
+  Search,
+  RefreshCw,
+  KeyRound,
+  Ban,
+  CheckCircle,
+  Unlock,
+  Trash2,
+  LogOut,
+  FolderTree,
+  Folder,
+  X
+} from 'lucide-react';
 import type {
   AccountStatus,
   ClientDetail,
@@ -7,8 +20,15 @@ import type {
 } from '@bursabrowser/shared';
 import { apiRequest, ApiClientError, formatMalaysiaTime } from '../../api/client';
 import { StatusBadge } from '../../components/StatusBadge';
+import { ClientFolderPermissionsEditor } from './ClientFolderPermissionsEditor';
 
-export function ClientsPage({ canDelete }: { canDelete: boolean }) {
+export function ClientsPage({
+  canDelete,
+  canAssignFolders = true
+}: {
+  canDelete: boolean;
+  canAssignFolders?: boolean;
+}) {
   const [clients, setClients] = useState<ClientListItem[]>([]);
   const [total, setTotal] = useState(0);
   const [search, setSearch] = useState('');
@@ -17,6 +37,7 @@ export function ClientsPage({ canDelete }: { canDelete: boolean }) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ClientDetail | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [assignFoldersClient, setAssignFoldersClient] = useState<ClientDetail | null>(null);
 
   const fetchClients = useCallback(async () => {
     setLoading(true);
@@ -50,8 +71,11 @@ export function ClientsPage({ canDelete }: { canDelete: boolean }) {
     }
   };
 
-  const changeStatus = async (id: string, status: AccountStatus) => {
-    if (!window.confirm(`Change client status to "${status}"?`)) return;
+  const changeStatus = async (id: string, status: AccountStatus, isUnlock = false) => {
+    const confirmMessage = isUnlock
+      ? 'Unlock this client account and restore active access?'
+      : `Change client status to "${status}"?`;
+    if (!window.confirm(confirmMessage)) return;
     try {
       const res = await apiRequest<{ client: ClientDetail }>(`/api/v1/admin/clients/${id}/status`, {
         method: 'POST',
@@ -212,7 +236,11 @@ export function ClientsPage({ canDelete }: { canDelete: boolean }) {
             <ClientDetailPanel
               client={selected}
               canDelete={canDelete}
-              onStatusChange={(status) => void changeStatus(selected.id, status)}
+              canAssignFolders={canAssignFolders}
+              onAssignFolders={() => setAssignFoldersClient(selected)}
+              onStatusChange={(status) =>
+                void changeStatus(selected.id, status, selected.status === 'locked' && status === 'active')
+              }
               onRevokeSessions={() => void revokeSessions(selected.id)}
               onDelete={() => void deleteClient(selected.id, selected.companyName)}
               onUpdated={() => {
@@ -233,6 +261,17 @@ export function ClientsPage({ canDelete }: { canDelete: boolean }) {
           }}
         />
       )}
+
+      {assignFoldersClient && (
+        <AssignFoldersModal
+          client={assignFoldersClient}
+          onClose={() => setAssignFoldersClient(null)}
+          onApplied={() => {
+            void openDetail(assignFoldersClient.id);
+            void fetchClients();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -240,6 +279,8 @@ export function ClientsPage({ canDelete }: { canDelete: boolean }) {
 function ClientDetailPanel({
   client,
   canDelete,
+  canAssignFolders,
+  onAssignFolders,
   onStatusChange,
   onRevokeSessions,
   onDelete,
@@ -247,6 +288,8 @@ function ClientDetailPanel({
 }: {
   client: ClientDetail;
   canDelete: boolean;
+  canAssignFolders: boolean;
+  onAssignFolders: () => void;
   onStatusChange: (status: AccountStatus) => void;
   onRevokeSessions: () => void;
   onDelete: () => void;
@@ -306,13 +349,43 @@ function ClientDetailPanel({
         <div className="rounded-lg bg-slate-50 p-2.5 text-xs text-slate-600">{client.remarks}</div>
       )}
 
+      {client.status === 'locked' && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">
+          <div className="font-semibold">Client Account Locked</div>
+          <div>
+            {client.lockedUntil
+              ? `Temporarily locked until ${formatMalaysiaTime(client.lockedUntil)} MYT`
+              : 'Locked by administrator'}
+            {client.failedLoginAttempts > 0
+              ? ` · ${client.failedLoginAttempts} failed attempt(s)`
+              : ''}
+          </div>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2 pt-1">
+        {canAssignFolders && (
+          <button
+            onClick={onAssignFolders}
+            className="inline-flex items-center gap-1 rounded-md bg-blue-700 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-blue-800"
+          >
+            <FolderTree className="h-3.5 w-3.5" /> Assign Folders
+          </button>
+        )}
         {client.status !== 'active' && (
           <button
             onClick={() => onStatusChange('active')}
             className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700"
           >
-            <CheckCircle className="h-3.5 w-3.5" /> Activate
+            {client.status === 'locked' ? (
+              <>
+                <Unlock className="h-3.5 w-3.5" /> Unlock
+              </>
+            ) : (
+              <>
+                <CheckCircle className="h-3.5 w-3.5" /> Activate
+              </>
+            )}
           </button>
         )}
         {client.status === 'active' && (
@@ -344,6 +417,39 @@ function ClientDetailPanel({
           >
             <Trash2 className="h-3.5 w-3.5" /> Delete
           </button>
+        )}
+      </div>
+
+      <div className="border-t border-slate-200 pt-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-xs font-semibold text-slate-700">Assigned Folders</span>
+          <span className="text-[11px] text-slate-500">
+            {client.assignedRootCount} root · {client.assignedSubfolderCount} sub
+          </span>
+        </div>
+        {client.assignments.length === 0 ? (
+          <p className="text-xs text-slate-400">No folders assigned yet.</p>
+        ) : (
+          <div className="max-h-40 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-slate-200 bg-slate-50/70">
+            {client.assignments.map((a) => (
+              <div key={a.assignmentId} className="flex items-start gap-2 px-2.5 py-1.5 text-xs">
+                <Folder className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-600" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate font-mono font-medium text-slate-800">
+                      /{a.virtualMountName}
+                    </span>
+                    <span className="shrink-0 rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-600 ring-1 ring-slate-200">
+                      {a.assignmentScope === 'folder_only' ? 'Folder Only' : 'Recursive'}
+                    </span>
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-slate-500">
+                    {a.repoRelPath}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
         )}
       </div>
 
@@ -515,6 +621,132 @@ function CreateClientModal({
             </button>
           </div>
         </form>
+      </div>
+    </div>
+  );
+}
+
+function AssignFoldersModal({
+  client,
+  onClose,
+  onApplied
+}: {
+  client: ClientDetail;
+  onClose: () => void;
+  onApplied: () => void;
+}) {
+  const [reloadSignal, setReloadSignal] = useState(0);
+  const [loading, setLoading] = useState(false);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [confirmDiscardAction, setConfirmDiscardAction] = useState<'close' | 'refresh' | null>(
+    null
+  );
+
+  const requestClose = () => {
+    if (pendingCount > 0) {
+      setConfirmDiscardAction('close');
+      return;
+    }
+    onClose();
+  };
+
+  const requestRefresh = () => {
+    if (pendingCount > 0) {
+      setConfirmDiscardAction('refresh');
+      return;
+    }
+    setReloadSignal((s) => s + 1);
+  };
+
+  const confirmDiscard = () => {
+    const action = confirmDiscardAction;
+    setConfirmDiscardAction(null);
+    if (action === 'close') {
+      onClose();
+    } else if (action === 'refresh') {
+      setReloadSignal((s) => s + 1);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4">
+      <div className="relative flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-slate-50 shadow-2xl">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-700">
+              <FolderTree className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                Assign Folders — {client.companyName}
+              </h2>
+              <p className="text-xs text-slate-500">
+                {client.clientCode} · @{client.username}
+              </p>
+            </div>
+            <StatusBadge status={client.status} />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={requestRefresh}
+              disabled={loading}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              Sync &amp; Refresh
+            </button>
+            <button
+              type="button"
+              onClick={requestClose}
+              aria-label="Close assign folders modal"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <X className="h-3.5 w-3.5" /> Close
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5">
+          <ClientFolderPermissionsEditor
+            client={client}
+            reloadSignal={reloadSignal}
+            showClientIdentity={false}
+            onLoadingChange={setLoading}
+            onPendingCountChange={setPendingCount}
+            onApplied={onApplied}
+          />
+        </div>
+
+        {confirmDiscardAction && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-slate-900/50 p-4">
+            <div className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-xl">
+              <h3 className="text-base font-bold text-slate-900">Discard Unsaved Changes?</h3>
+              <p className="text-sm text-slate-600">
+                You have <strong>{pendingCount}</strong> folder(s) with unapplied permission changes
+                for <strong>{client.companyName}</strong>. Continuing will discard these queued
+                edits.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDiscardAction(null)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Keep Editing
+                </button>
+                <button
+                  type="button"
+                  onClick={confirmDiscard}
+                  className="rounded-lg bg-rose-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-rose-700"
+                >
+                  Discard &amp; Continue
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

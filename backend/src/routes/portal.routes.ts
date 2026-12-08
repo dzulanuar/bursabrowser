@@ -31,6 +31,21 @@ const InitiateDownloadSchema = z.object({
   path: z.string().min(1)
 });
 
+const BatchDownloadSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        mountId: z.string().uuid(),
+        path: z.string().max(1000),
+        kind: z.enum(['file', 'folder'])
+      })
+    )
+    .min(1)
+    .max(500),
+  format: z.enum(['zip', 'individual']).default('zip'),
+  archiveName: z.string().max(200).optional()
+});
+
 const DownloadParamSchema = z.object({
   downloadSessionId: z.string().uuid()
 });
@@ -171,6 +186,39 @@ export function registerPortalRoutes(
           request.authContext!,
           parsed.data.mountId,
           parsed.data.path,
+          request.requestMeta
+        );
+        return reply.code(201).send(result);
+      } catch (err) {
+        return handleServiceError(err, reply, request.requestMeta.requestId);
+      }
+    }
+  );
+
+  app.post(
+    '/api/v1/portal/downloads/batch',
+    {
+      preHandler: [
+        ...clientPre,
+        authz.requirePermission('files.download'),
+        authz.requireCsrf
+      ]
+    },
+    async (request, reply) => {
+      const parsed = BatchDownloadSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: {
+            code: 'VALIDATION_ERROR',
+            message: 'Select at least one valid file or folder.',
+            requestId: request.requestMeta.requestId
+          }
+        });
+      }
+      try {
+        const result = await downloadService.initiateBatchDownload(
+          request.authContext!,
+          parsed.data,
           request.requestMeta
         );
         return reply.code(201).send(result);

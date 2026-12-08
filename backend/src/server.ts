@@ -3,10 +3,14 @@ import { buildApp } from './app.js';
 
 async function start(): Promise<void> {
   const cfg = loadConfig();
-  const { app } = await buildApp(cfg);
+  const { app, services } = await buildApp(cfg);
+  const [branding, deployPorts] = await Promise.all([
+    services.settingsService.getPublicBranding(),
+    services.settingsService.getDeployPorts(cfg.PORT)
+  ]);
 
   const shutdown = async (signal: string) => {
-    app.log.info({ signal }, 'Shutting down BursaBrowser...');
+    app.log.info({ signal }, `Shutting down ${branding.systemName}...`);
     await app.close();
     process.exit(0);
   };
@@ -14,8 +18,10 @@ async function start(): Promise<void> {
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
-  await app.listen({ host: cfg.HOST, port: cfg.PORT });
-  app.log.info(`BursaBrowser API listening on http://${cfg.HOST}:${cfg.PORT}`);
+  await app.listen({ host: cfg.HOST, port: deployPorts.appPort });
+  app.log.info(
+    `${branding.systemName} API listening on http://${cfg.HOST}:${deployPorts.appPort}`
+  );
 }
 
 start().catch((err) => {

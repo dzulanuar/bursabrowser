@@ -36,6 +36,14 @@ export interface ListClientsParams {
   pageSize: number;
 }
 
+const EFFECTIVE_CLIENT_STATUS_SQL = `
+  CASE
+    WHEN c.status <> 'active' THEN c.status
+    WHEN u.status = 'locked' AND (u.locked_until IS NULL OR u.locked_until > NOW()) THEN 'locked'
+    ELSE c.status
+  END
+`;
+
 export class ClientManagementService {
   constructor(
     private readonly appPool: Pool,
@@ -83,7 +91,7 @@ export class ClientManagementService {
 
     if (params.status) {
       values.push(params.status);
-      conditions.push(`c.status = $${values.length}`);
+      conditions.push(`(${EFFECTIVE_CLIENT_STATUS_SQL}) = $${values.length}`);
     }
 
     if (params.search && params.search.trim().length > 0) {
@@ -120,14 +128,18 @@ export class ClientManagementService {
       username: string;
       user_id: string;
       must_change_password: boolean;
+      failed_login_attempts: number;
+      locked_until: Date | null;
       assigned_root_count: string;
       assigned_subfolder_count: string;
       last_login_at: Date | null;
       last_activity_at: Date | null;
       created_at: Date;
     }>(
-      `SELECT c.id, c.client_code, c.company_name, c.contact_person, c.email, c.status,
+      `SELECT c.id, c.client_code, c.company_name, c.contact_person, c.email,
+              (${EFFECTIVE_CLIENT_STATUS_SQL}) AS status,
               u.username, u.id AS user_id, u.must_change_password,
+              u.failed_login_attempts, u.locked_until,
               COALESCE((
                 SELECT COUNT(*)::text
                 FROM app.client_folder_assignments a
@@ -164,6 +176,8 @@ export class ClientManagementService {
         username: r.username,
         userId: r.user_id,
         mustChangePassword: r.must_change_password,
+        failedLoginAttempts: r.failed_login_attempts,
+        lockedUntil: r.status === 'locked' && r.locked_until ? r.locked_until.toISOString() : null,
         assignedRootCount: Number(r.assigned_root_count),
         assignedSubfolderCount: Number(r.assigned_subfolder_count),
         lastLoginAt: r.last_login_at ? r.last_login_at.toISOString() : null,
@@ -187,13 +201,17 @@ export class ClientManagementService {
       username: string;
       user_id: string;
       must_change_password: boolean;
+      failed_login_attempts: number;
+      locked_until: Date | null;
       last_login_at: Date | null;
       last_activity_at: Date | null;
       created_at: Date;
       active_session_count: string;
     }>(
-      `SELECT c.id, c.client_code, c.company_name, c.contact_person, c.email, c.status,
+      `SELECT c.id, c.client_code, c.company_name, c.contact_person, c.email,
+              (${EFFECTIVE_CLIENT_STATUS_SQL}) AS status,
               c.remarks, u.username, u.id AS user_id, u.must_change_password,
+              u.failed_login_attempts, u.locked_until,
               c.last_login_at, c.last_activity_at, c.created_at,
               (
                 SELECT COUNT(*)::text
@@ -245,6 +263,9 @@ export class ClientManagementService {
       username: row.username,
       userId: row.user_id,
       mustChangePassword: row.must_change_password,
+      failedLoginAttempts: row.failed_login_attempts,
+      lockedUntil:
+        row.status === 'locked' && row.locked_until ? row.locked_until.toISOString() : null,
       assignedRootCount,
       assignedSubfolderCount,
       activeSessionCount: Number(row.active_session_count),
@@ -281,7 +302,7 @@ export class ClientManagementService {
       `CL-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`;
 
     const dupUser = await this.appPool.query<{ id: string }>(
-      `SELECT id FROM app.users WHERE username = $1 OR email = $2 LIMIT 1`,
+      `SELECT id FROM app.users WHERE (username = $1 OR email = $2) AND deleted_at IS NULL LIMIT 1`,
       [input.username.trim(), input.email.trim()]
     );
     if (dupUser.rowCount && dupUser.rowCount > 0) {
@@ -289,7 +310,7 @@ export class ClientManagementService {
     }
 
     const dupCode = await this.appPool.query<{ id: string }>(
-      `SELECT id FROM app.clients WHERE client_code = $1 LIMIT 1`,
+      `SELECT id FROM app.clients WHERE client_code = $1 AND deleted_at IS NULL LIMIT 1`,
       [clientCode]
     );
     if (dupCode.rowCount && dupCode.rowCount > 0) {
@@ -349,6 +370,13 @@ export class ClientManagementService {
       await dbClient.query('COMMIT');
     } catch (err) {
       await dbClient.query('ROLLBACK');
+      const pgErr = err as { code?: string; constraint?: string };
+      if (pgErr?.code === '23505') {
+        if (pgErr.constraint?.includes('client_code')) {
+          throw new DomainError('DUPLICATE_CLIENT_CODE', 'Client code already exists.', 409);
+        }
+        throw new DomainError('DUPLICATE_USER', 'Username or email already exists.', 409);
+      }
       throw err;
     } finally {
       dbClient.release();
@@ -396,7 +424,7 @@ export class ClientManagementService {
 
     if (nextEmail !== existing.email) {
       const emailDup = await this.appPool.query<{ id: string }>(
-        `SELECT id FROM app.users WHERE email = $1 AND id <> $2 LIMIT 1`,
+        `SELECT id FROM app.users WHERE email = $1 AND id <> $2 AND deleted_at IS NULL LIMIT 1`,
         [nextEmail, existing.userId]
       );
       if (emailDup.rowCount && emailDup.rowCount > 0) {
@@ -422,6 +450,13 @@ export class ClientManagementService {
       await dbClient.query('COMMIT');
     } catch (err) {
       await dbClient.query('ROLLBACK');
+      const pgErr = err as { code?: string; constraint?: string };
+      if (pgErr?.code === '23505') {
+        if (pgErr.constraint?.includes('client_code')) {
+          throw new DomainError('DUPLICATE_CLIENT_CODE', 'Client code already exists.', 409);
+        }
+        throw new DomainError('DUPLICATE_USER', 'Username or email already exists.', 409);
+      }
       throw err;
     } finally {
       dbClient.release();
@@ -500,6 +535,13 @@ export class ClientManagementService {
       await dbClient.query('COMMIT');
     } catch (err) {
       await dbClient.query('ROLLBACK');
+      const pgErr = err as { code?: string; constraint?: string };
+      if (pgErr?.code === '23505') {
+        if (pgErr.constraint?.includes('client_code')) {
+          throw new DomainError('DUPLICATE_CLIENT_CODE', 'Client code already exists.', 409);
+        }
+        throw new DomainError('DUPLICATE_USER', 'Username or email already exists.', 409);
+      }
       throw err;
     } finally {
       dbClient.release();
@@ -695,6 +737,13 @@ export class ClientManagementService {
       await dbClient.query('COMMIT');
     } catch (err) {
       await dbClient.query('ROLLBACK');
+      const pgErr = err as { code?: string; constraint?: string };
+      if (pgErr?.code === '23505') {
+        if (pgErr.constraint?.includes('client_code')) {
+          throw new DomainError('DUPLICATE_CLIENT_CODE', 'Client code already exists.', 409);
+        }
+        throw new DomainError('DUPLICATE_USER', 'Username or email already exists.', 409);
+      }
       throw err;
     } finally {
       dbClient.release();

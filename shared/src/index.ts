@@ -66,6 +66,8 @@ export interface ClientListItem {
   username: string;
   userId: string;
   mustChangePassword: boolean;
+  failedLoginAttempts: number;
+  lockedUntil: string | null;
   assignedRootCount: number;
   assignedSubfolderCount: number;
   lastLoginAt: string | null;
@@ -223,6 +225,7 @@ export interface PhysicalFileEntry {
 }
 
 export interface AdminBrowseResult {
+  rootPath?: string;
   currentPath: string;
   folders: FolderRegistryNode[];
   files: PhysicalFileEntry[];
@@ -238,12 +241,16 @@ export interface PortalTreeNode {
   mountId: string;
   name: string;
   virtualPath: string;
+  fileCount: number;
+  readyFileCount: number;
   children: PortalTreeNode[];
 }
 
 export interface PortalFolderEntry {
   name: string;
   virtualPath: string;
+  fileCount: number;
+  readyFileCount: number;
 }
 
 export interface PortalFileEntry {
@@ -264,6 +271,12 @@ export interface PortalBrowseResponse {
   breadcrumbs: Array<{ label: string; path: string }>;
   folders: PortalFolderEntry[];
   files: PortalFileEntry[];
+  folderStats: {
+    fileCount: number;
+    readyFileCount: number;
+    directFileCount: number;
+    directReadyFileCount: number;
+  };
   pagination: {
     page: number;
     pageSize: number;
@@ -272,6 +285,41 @@ export interface PortalBrowseResponse {
   };
   sortBy: 'name' | 'size' | 'modifiedAt';
   sortDir: 'asc' | 'desc';
+}
+
+export interface BatchDownloadSelectionItem {
+  mountId: string;
+  path: string;
+  kind: 'file' | 'folder';
+}
+
+export interface BatchDownloadInitiateRequest {
+  items: BatchDownloadSelectionItem[];
+  format: 'zip' | 'individual';
+  archiveName?: string;
+}
+
+export interface BatchDownloadResolvedFile {
+  mountId: string;
+  virtualPath: string;
+  archiveEntryPath: string;
+  fileName: string;
+  fileSize: number;
+  modifiedAt: string;
+  downloadSessionId?: string;
+  downloadUrl?: string;
+}
+
+export interface BatchDownloadInitiateResponse {
+  mode: 'zip' | 'individual';
+  totalFiles: number;
+  totalSize: number;
+  downloadSessionId?: string;
+  downloadUrl?: string;
+  archiveName?: string;
+  expiresAt?: string;
+  files: BatchDownloadResolvedFile[];
+  skippedFiles: Array<{ virtualPath: string; reason: string }>;
 }
 
 export interface PortalSearchResponse {
@@ -397,4 +445,40 @@ export interface SystemSettingRow {
   value: unknown;
   description: string;
   updatedAt: string;
+}
+
+export interface SystemBranding {
+  systemName: string;
+  hasCustomImage: boolean;
+  systemImageUrl: string | null;
+  updatedAt: string | null;
+}
+
+export interface DeployPortsConfig {
+  appPort: number;
+  httpsPort: number;
+  httpPort: number;
+}
+
+export interface ServerDirectoryEntry {
+  name: string;
+  path: string;
+}
+
+export interface ServerDirectoryBrowseResponse {
+  currentPath: string | null;
+  parentPath: string | null;
+  platform: 'win32' | 'posix';
+  directories: ServerDirectoryEntry[];
+}
+
+export interface AdminSettingsResponse {
+  settings: SystemSettingRow[];
+  runtime: {
+    host: string;
+    configuredPort: number;
+    activePort: number | null;
+    envRepoRoot: string;
+    effectiveRepoRoot: string;
+  };
 }

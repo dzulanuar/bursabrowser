@@ -165,11 +165,11 @@ export class AuditQueryService {
       request_id: string;
       details: Record<string, unknown>;
     }>(
-      `SELECT id::text, event_time, event_type, user_id, client_id, username_attempted,
-              role_name, host(source_ip) AS source_ip, user_agent, request_id, details
-       FROM audit.authentication_logs
+      `SELECT l.id::text AS id, l.event_time, l.event_type, l.user_id, l.client_id, l.username_attempted,
+              l.role_name, host(l.source_ip) AS source_ip, l.user_agent, l.request_id, l.details
+       FROM audit.authentication_logs l
        WHERE ${where}
-       ORDER BY event_time DESC, id DESC
+       ORDER BY l.event_time DESC, l.id DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );
@@ -250,13 +250,13 @@ export class AuditQueryService {
       client_ip: string;
       request_id: string;
     }>(
-      `SELECT id::text, event_time, download_session_id, client_id, username, file_name,
-              virtual_file_path, file_size::text, range_header, bytes_transferred::text,
-              status, failure_reason, requested_at, started_at, completed_at,
-              host(client_ip) AS client_ip, request_id
-       FROM audit.download_logs
+      `SELECT l.id::text AS id, l.event_time, l.download_session_id, l.client_id, l.username, l.file_name,
+              l.virtual_file_path, l.file_size::text AS file_size, l.range_header, l.bytes_transferred::text AS bytes_transferred,
+              l.status, l.failure_reason, l.requested_at, l.started_at, l.completed_at,
+              host(l.client_ip) AS client_ip, l.request_id
+       FROM audit.download_logs l
        WHERE ${where}
-       ORDER BY event_time DESC, id DESC
+       ORDER BY l.event_time DESC, l.id DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );
@@ -337,11 +337,11 @@ export class AuditQueryService {
       request_id: string;
       metadata: Record<string, unknown>;
     }>(
-      `SELECT id::text, event_time, activity_type, client_id, username, virtual_path,
-              search_query, result, host(source_ip) AS source_ip, request_id, metadata
-       FROM audit.file_activity_logs
+      `SELECT l.id::text AS id, l.event_time, l.activity_type, l.client_id, l.username, l.virtual_path,
+              l.search_query, l.result, host(l.source_ip) AS source_ip, l.request_id, l.metadata
+       FROM audit.file_activity_logs l
        WHERE ${where}
-       ORDER BY event_time DESC, id DESC
+       ORDER BY l.event_time DESC, l.id DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );
@@ -410,11 +410,11 @@ export class AuditQueryService {
       request_id: string;
       details: Record<string, unknown>;
     }>(
-      `SELECT id::text, event_time, severity, event_type, user_id, client_id, username,
-              host(source_ip) AS source_ip, target_resource, request_id, details
-       FROM audit.security_events
+      `SELECT l.id::text AS id, l.event_time, l.severity, l.event_type, l.user_id, l.client_id, l.username,
+              host(l.source_ip) AS source_ip, l.target_resource, l.request_id, l.details
+       FROM audit.security_events l
        WHERE ${where}
-       ORDER BY event_time DESC, id DESC
+       ORDER BY l.event_time DESC, l.id DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );
@@ -496,13 +496,13 @@ export class AuditQueryService {
       prev_hash: string;
       record_hash: string;
     }>(
-      `SELECT seq_no::text, event_time, acting_user_id, acting_username, acting_role,
-              action, affected_client_id, affected_client_name, affected_resource,
-              previous_value, new_value, host(source_ip) AS source_ip, result,
-              request_id, prev_hash, record_hash
-       FROM audit.admin_audit_logs
+      `SELECT a.seq_no::text AS seq_no, a.event_time, a.acting_user_id, a.acting_username, a.acting_role,
+              a.action, a.affected_client_id, a.affected_client_name, a.affected_resource,
+              a.previous_value, a.new_value, host(a.source_ip) AS source_ip, a.result,
+              a.request_id, a.prev_hash, a.record_hash
+       FROM audit.admin_audit_logs a
        WHERE ${where}
-       ORDER BY seq_no DESC
+       ORDER BY a.seq_no DESC
        LIMIT $${values.length - 1} OFFSET $${values.length}`,
       values
     );

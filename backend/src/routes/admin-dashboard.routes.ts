@@ -10,8 +10,12 @@ export function registerAdminDashboardRoutes(
   filesystem: FilesystemService,
   authz: AuthorizationService
 ): void {
-  let cachedRepoStats: { totalFiles: number; totalStorageBytes: number; cachedAt: number } | null =
-    null;
+  let cachedRepoStats: {
+    repoRoot: string;
+    totalFiles: number;
+    totalStorageBytes: number;
+    cachedAt: number;
+  } | null = null;
 
   app.get(
     '/api/v1/admin/dashboard/summary',
@@ -24,9 +28,14 @@ export function registerAdminDashboardRoutes(
     },
     async (_request, reply) => {
       const now = Date.now();
-      if (!cachedRepoStats || now - cachedRepoStats.cachedAt > 30_000) {
+      const activeRepoRoot = await filesystem.getEffectiveRepoRoot();
+      if (
+        !cachedRepoStats ||
+        cachedRepoStats.repoRoot !== activeRepoRoot ||
+        now - cachedRepoStats.cachedAt > 30_000
+      ) {
         const stats = await filesystem.computeRepositoryStats();
-        cachedRepoStats = { ...stats, cachedAt: now };
+        cachedRepoStats = { ...stats, repoRoot: activeRepoRoot, cachedAt: now };
       }
 
       const [
@@ -47,12 +56,22 @@ export function registerAdminDashboardRoutes(
         }>(
           `SELECT
             COUNT(*)::text AS total,
-            COUNT(*) FILTER (WHERE status = 'active')::text AS active,
-            COUNT(*) FILTER (WHERE status = 'suspended')::text AS suspended,
-            COUNT(*) FILTER (WHERE status = 'disabled')::text AS disabled,
-            COUNT(*) FILTER (WHERE status = 'locked')::text AS locked
-           FROM app.clients
-           WHERE deleted_at IS NULL`
+            COUNT(*) FILTER (WHERE effective_status = 'active')::text AS active,
+            COUNT(*) FILTER (WHERE effective_status = 'suspended')::text AS suspended,
+            COUNT(*) FILTER (WHERE effective_status = 'disabled')::text AS disabled,
+            COUNT(*) FILTER (WHERE effective_status = 'locked')::text AS locked
+           FROM (
+             SELECT
+               CASE
+                 WHEN c.status <> 'active' THEN c.status
+                 WHEN u.status = 'locked' AND (u.locked_until IS NULL OR u.locked_until > NOW()) THEN 'locked'
+                 ELSE c.status
+               END AS effective_status
+             FROM app.clients c
+             LEFT JOIN app.client_users cu ON cu.client_id = c.id AND cu.is_primary = TRUE
+             LEFT JOIN app.users u ON u.id = cu.user_id AND u.deleted_at IS NULL
+             WHERE c.deleted_at IS NULL
+           ) client_statuses`
         ),
         appPool.query<{
           assigned_roots: string;
@@ -113,9 +132,9 @@ export function registerAdminDashboardRoutes(
           affected_resource: string;
           result: string;
         }>(
-          `SELECT seq_no::text, event_time, acting_username, action, affected_client_name, affected_resource, result
-           FROM audit.admin_audit_logs
-           ORDER BY seq_no DESC
+          `SELECT a.seq_no::text AS seq_no, a.event_time, a.acting_username, a.action, a.affected_client_name, a.affected_resource, a.result
+           FROM audit.admin_audit_logs a
+           ORDER BY a.seq_no DESC
            LIMIT 10`
         ),
         appPool.query<{

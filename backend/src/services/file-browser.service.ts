@@ -288,9 +288,49 @@ export class FileBrowserService {
     };
   }
 
+  private async countAuthorizedFilesRecursive(
+    clientId: string,
+    repoRelPath: string,
+    settleMs: number,
+    depth: number
+  ): Promise<{ fileCount: number; readyFileCount: number }> {
+    if (depth > 10) return { fileCount: 0, readyFileCount: 0 };
+    const ev = await this.permissionEval.evaluateFolder(clientId, repoRelPath);
+    if (!ev.accessible) return { fileCount: 0, readyFileCount: 0 };
+
+    let listing;
+    try {
+      listing = await this.filesystem.listDirectory(repoRelPath, settleMs);
+    } catch {
+      return { fileCount: 0, readyFileCount: 0 };
+    }
+
+    let fileCount = 0;
+    let readyFileCount = 0;
+    for (const f of listing.files) {
+      if (f.isIgnoredTemp) continue;
+      fileCount += 1;
+      if (f.isReadyForDownload) readyFileCount += 1;
+    }
+
+    for (const sub of listing.subfolders) {
+      const subCounts = await this.countAuthorizedFilesRecursive(
+        clientId,
+        sub.repoRelPath,
+        settleMs,
+        depth + 1
+      );
+      fileCount += subCounts.fileCount;
+      readyFileCount += subCounts.readyFileCount;
+    }
+
+    return { fileCount, readyFileCount };
+  }
+
   async getAuthorizedTree(ctx: SessionContext): Promise<PortalTreeNode[]> {
     const clientId = this.requireClientId(ctx);
     const mounts = await this.permissionEval.getActiveAssignments(clientId);
+    const settleMs = await this.getFileSettleMs();
 
     const buildBranch = async (
       mountId: string,
@@ -306,9 +346,17 @@ export class FileBrowserService {
 
       let listing;
       try {
-        listing = await this.filesystem.listDirectory(fullRel);
+        listing = await this.filesystem.listDirectory(fullRel, settleMs);
       } catch {
         return null;
+      }
+
+      let fileCount = 0;
+      let readyFileCount = 0;
+      for (const f of listing.files) {
+        if (f.isIgnoredTemp) continue;
+        fileCount += 1;
+        if (f.isReadyForDownload) readyFileCount += 1;
       }
 
       const children: PortalTreeNode[] = [];
@@ -317,6 +365,8 @@ export class FileBrowserService {
         const childNode = await buildBranch(mountId, mountRepoRel, nextSub, sub.name, depth + 1);
         if (childNode) {
           children.push(childNode);
+          fileCount += childNode.fileCount;
+          readyFileCount += childNode.readyFileCount;
         }
       }
 
@@ -324,6 +374,8 @@ export class FileBrowserService {
         mountId,
         name,
         virtualPath: subPath,
+        fileCount,
+        readyFileCount,
         children
       };
     };
@@ -362,12 +414,24 @@ export class FileBrowserService {
 
     // Filter subfolders strictly through centralized PermissionEvaluationService
     const folders: PortalFolderEntry[] = [];
+    let subfolderFileCount = 0;
+    let subfolderReadyFileCount = 0;
     for (const sub of listing.subfolders) {
       const ev = await this.permissionEval.evaluateFolder(clientId, sub.repoRelPath);
       if (ev.accessible) {
+        const counts = await this.countAuthorizedFilesRecursive(
+          clientId,
+          sub.repoRelPath,
+          settleMs,
+          1
+        );
+        subfolderFileCount += counts.fileCount;
+        subfolderReadyFileCount += counts.readyFileCount;
         folders.push({
           name: sub.name,
-          virtualPath: target.subPath ? `${target.subPath}/${sub.name}` : sub.name
+          virtualPath: target.subPath ? `${target.subPath}/${sub.name}` : sub.name,
+          fileCount: counts.fileCount,
+          readyFileCount: counts.readyFileCount
         });
       }
     }
@@ -385,6 +449,9 @@ export class FileBrowserService {
         fileType: describeFileType(f.extension),
         isReadyForDownload: f.isReadyForDownload
       }));
+
+    const directFileCount = visibleFiles.length;
+    const directReadyFileCount = visibleFiles.filter((f) => f.isReadyForDownload).length;
 
     // Apply sorting
     const dirMult = params.sortDir === 'desc' ? -1 : 1;
@@ -441,6 +508,12 @@ export class FileBrowserService {
       breadcrumbs,
       folders,
       files: pagedFiles,
+      folderStats: {
+        fileCount: directFileCount + subfolderFileCount,
+        readyFileCount: directReadyFileCount + subfolderReadyFileCount,
+        directFileCount,
+        directReadyFileCount
+      },
       pagination: {
         page: safePage,
         pageSize: params.pageSize,

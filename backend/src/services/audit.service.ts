@@ -107,9 +107,9 @@ export class AuditService {
       await client.query('SELECT pg_advisory_xact_lock($1)', [AUDIT_CHAIN_LOCK_KEY]);
 
       const prevRes = await client.query<{ seq_no: string; record_hash: string }>(
-        `SELECT seq_no::text, record_hash
-         FROM audit.admin_audit_logs
-         ORDER BY seq_no DESC
+        `SELECT a.seq_no::text AS seq_no, a.record_hash
+         FROM audit.admin_audit_logs a
+         ORDER BY a.seq_no DESC
          LIMIT 1`
       );
 
@@ -204,11 +204,11 @@ export class AuditService {
       prev_hash: string;
       record_hash: string;
     }>(
-      `SELECT seq_no::text, event_time, acting_user_id, acting_username, acting_role,
-              action, affected_client_id, affected_resource, previous_value, new_value,
-              host(source_ip) AS source_ip, result, request_id, prev_hash, record_hash
-       FROM audit.admin_audit_logs
-       ORDER BY seq_no ASC`
+      `SELECT a.seq_no::text AS seq_no, a.event_time, a.acting_user_id, a.acting_username, a.acting_role,
+              a.action, a.affected_client_id, a.affected_resource, a.previous_value, a.new_value,
+              host(a.source_ip) AS source_ip, a.result, a.request_id, a.prev_hash, a.record_hash
+       FROM audit.admin_audit_logs a
+       ORDER BY a.seq_no ASC`
     );
 
     let expectedSeq = 1;

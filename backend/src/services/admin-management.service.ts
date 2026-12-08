@@ -114,7 +114,7 @@ export class AdminManagementService {
     }
 
     const dup = await this.appPool.query<{ id: string }>(
-      `SELECT id FROM app.users WHERE username = $1 OR email = $2 LIMIT 1`,
+      `SELECT id FROM app.users WHERE (username = $1 OR email = $2) AND deleted_at IS NULL LIMIT 1`,
       [input.username.trim(), input.email.trim()]
     );
     if (dup.rowCount && dup.rowCount > 0) {
@@ -214,7 +214,7 @@ export class AdminManagementService {
     const nextEmail = input.email?.trim() ?? existing.email;
     if (nextEmail !== existing.email) {
       const dupEmail = await this.appPool.query<{ id: string }>(
-        `SELECT id FROM app.users WHERE email = $1 AND id <> $2 LIMIT 1`,
+        `SELECT id FROM app.users WHERE email = $1 AND id <> $2 AND deleted_at IS NULL LIMIT 1`,
         [nextEmail, userId]
       );
       if (dupEmail.rowCount && dupEmail.rowCount > 0) {

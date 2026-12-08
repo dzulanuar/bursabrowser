@@ -31,6 +31,7 @@ import { registerAdminFolderRoutes } from './routes/admin-folders.routes.js';
 import { registerPortalRoutes } from './routes/portal.routes.js';
 import { registerAdminLogRoutes } from './routes/admin-logs.routes.js';
 import { registerAdminSettingsRoutes } from './routes/admin-settings.routes.js';
+import { registerSystemBrandingRoutes } from './routes/system-branding.routes.js';
 
 export interface AppServices {
   pools: DbPools;
@@ -63,7 +64,8 @@ export async function buildApp(
   const audit = new AuditService(pools.auditPool);
   const auth = new AuthService(pools.appPool, logging, cfg);
   const authz = new AuthorizationService(auth, logging);
-  const filesystem = new FilesystemService(cfg);
+  const filesystem = new FilesystemService(cfg, pools.appPool);
+  await filesystem.refreshRepoRoot();
   const permissionEval = new PermissionEvaluationService(pools.appPool);
   const folderManagement = new FolderManagementService(
     pools.appPool,
@@ -87,7 +89,10 @@ export async function buildApp(
     cfg
   );
   const auditQuery = new AuditQueryService(pools.appPool, pools.auditPool, audit);
-  const settingsService = new SettingsService(pools.appPool, audit);
+  const settingsService = new SettingsService(pools.appPool, audit, async (nextOverride) => {
+    filesystem.setRepoRootOverride(nextOverride);
+    await folderManagement.onRepoRootChanged();
+  });
   const clientManagement = new ClientManagementService(
     pools.appPool,
     auth,
@@ -148,7 +153,7 @@ export async function buildApp(
     };
   });
 
-  registerHealthRoutes(app, pools, cfg);
+  registerHealthRoutes(app, pools, filesystem);
   registerAuthRoutes(app, auth, authz, cfg);
   registerAdminDashboardRoutes(app, pools.appPool, filesystem, authz);
   registerAdminClientRoutes(app, clientManagement, authz);
@@ -156,7 +161,8 @@ export async function buildApp(
   registerAdminFolderRoutes(app, folderManagement, authz);
   registerPortalRoutes(app, fileBrowser, downloadService, authz);
   registerAdminLogRoutes(app, auditQuery, audit, authz);
-  registerAdminSettingsRoutes(app, settingsService, authz);
+  registerAdminSettingsRoutes(app, settingsService, authz, cfg, filesystem);
+  registerSystemBrandingRoutes(app, settingsService);
 
   // Baseline Admin-accessible summary endpoint
   app.get(

@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react';
-import { ShieldCheck, Lock } from 'lucide-react';
+import { Lock } from 'lucide-react';
 import type { AuthenticatedUser } from '@bursabrowser/shared';
 import { apiRequest, ApiClientError, setCsrfToken } from '../api/client';
+import { useBranding } from '../branding/BrandingContext';
+import { SystemBrandMark } from './SystemBrandMark';
 
 interface LoginResponse {
   user: AuthenticatedUser;
@@ -10,6 +12,7 @@ interface LoginResponse {
 }
 
 export function LoginPage({ onSuccess }: { onSuccess: (user: AuthenticatedUser) => void }) {
+  const { branding } = useBranding();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -41,11 +44,13 @@ export function LoginPage({ onSuccess }: { onSuccess: (user: AuthenticatedUser) 
     <div className="flex min-h-screen items-center justify-center bg-slate-900 px-4">
       <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-2xl">
         <div className="mb-6 flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-700 text-white">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold text-slate-900">BursaBrowser</h1>
+          <SystemBrandMark
+            systemName={branding.systemName}
+            imageUrl={branding.systemImageUrl}
+            size="lg"
+          />
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-bold text-slate-900">{branding.systemName}</h1>
             <p className="text-xs text-slate-500">Secure Client File Distribution Portal</p>
           </div>
         </div>
