@@ -1,74 +1,80 @@
-# BursaBrowser — Windows Server Production Deployment Guide
+# BursaBrowser — Windows Server Production Deployment Guide (No Docker)
+
+BursaBrowser runs **natively on Windows Server** (Node.js + Windows Service via NSSM + native PostgreSQL 16/17 + Caddy or IIS ARR). Docker is used **only** for local developer workstations and is **not** required or used on Windows Server.
+
+---
 
 ## 1. Prerequisites & Software Installation
 
-### 1.1 Node.js 22 LTS
+### 1.1 Node.js 22 LTS & Git
 1. Download and install **Node.js 22 LTS (x64)** from nodejs.org (`C:\Program Files\nodejs\`).
-2. Verify in an elevated PowerShell prompt:
+2. Install **Git for Windows** (if deploying directly via `git clone` / `git pull`).
+3. Verify in an elevated PowerShell prompt:
    ```powershell
-   node -v   # v22.x.x LTS
+   node -v   # v22.x.x LTS (>= v20.11.0 required)
    npm -v
    ```
 
-### 1.2 PostgreSQL 16/17 (Windows Server)
-1. Install **PostgreSQL 16** (or 17) listening strictly on `127.0.0.1:5432` (configured in `postgresql.conf`: `listen_addresses = '127.0.0.1'`).
-2. Create the migration owner role and target database (`psql -U postgres`):
-   ```sql
-   CREATE ROLE bursa_migrator WITH LOGIN PASSWORD 'STRONG_MIGRATOR_PASSWORD' CREATEROLE;
-   CREATE DATABASE bursabrowser OWNER bursa_migrator;
-   ```
-   *(Note: `CREATEROLE` allows `001_init_schemas_and_roles.sql` to provision `bursa_app`, `bursa_audit_writer`, and `bursa_audit_reader` automatically.)*
-
----
-
-## 2. Application Installation & Configuration
-
-1. Deploy source/release to `C:\BursaBrowser\`.
-2. Create `C:\BursaBrowser\.env` from `.env.example` with production secrets:
+### 1.2 Native PostgreSQL 16/17 (Windows Server)
+1. Install **PostgreSQL 16** (or **17**) for Windows Server via the official EDB Windows installer.
+2. Ensure PostgreSQL listens strictly on loopback in `postgresql.conf`:
    ```ini
-   NODE_ENV=production
-   HOST=127.0.0.1
-   PORT=3000
-   TRUST_PROXY=true
-   COOKIE_SECURE=true
-
-   REPO_ROOT=C:\Ftp Services
-   FILE_SETTLE_MS=2000
-   IGNORED_FILE_PATTERNS=*.tmp,*.part,*.partial,~$*,*.crdownload,*.lock
-
-   PG_HOST=127.0.0.1
-   PG_PORT=5432
-   PG_DATABASE=bursabrowser
-   PG_SSL=false
-
-   PG_MIGRATOR_USER=bursa_migrator
-   PG_MIGRATOR_PASSWORD=<STRONG_MIGRATOR_PASSWORD>
-   PG_APP_USER=bursa_app
-   PG_APP_PASSWORD=<STRONG_APP_PASSWORD>
-   PG_AUDIT_WRITER_USER=bursa_audit_writer
-   PG_AUDIT_WRITER_PASSWORD=<STRONG_AUDIT_WRITER_PASSWORD>
-   PG_AUDIT_READER_USER=bursa_audit_reader
-   PG_AUDIT_READER_PASSWORD=<STRONG_AUDIT_READER_PASSWORD>
-
-   BOOTSTRAP_SUPERADMIN_USERNAME=superadmin
-   BOOTSTRAP_SUPERADMIN_EMAIL=superadmin@yourcompany.com
-   BOOTSTRAP_SUPERADMIN_PASSWORD=<STRONG_INITIAL_PASSWORD>
+   listen_addresses = '127.0.0.1'
+   port = 5432
    ```
-   Restrict `.env` ACLs to `Administrators`, `SYSTEM`, and `svc_bursabrowser` (Read only).
-
-3. Install dependencies, build, migrate, and seed:
-   ```powershell
-   cd C:\BursaBrowser
-   npm ci --omit=dev
-   npm run build
-   npm run migrate
-   npm run seed
-   ```
-   *(After initial login, rotate the bootstrap `superadmin` password immediately and clear `BOOTSTRAP_SUPERADMIN_PASSWORD` from `.env`.)*
+   Restart the `postgresql-x64-16` (or `17`) Windows Service if you modified `postgresql.conf`.
 
 ---
 
-## 3. Dedicated Service Account & Read-Only NTFS ACLs
+## 2. Clone Application & Configure `.env`
+
+1. Clone or deploy BursaBrowser to `C:\BursaBrowser\`:
+   ```powershell
+   git clone <REPO_URL> C:\BursaBrowser
+   cd C:\BursaBrowser
+   ```
+2. Create `C:\BursaBrowser\.env` from `.env.production.example` and replace every `<CHANGE_ME_...>` placeholder with strong, unique secrets:
+   ```powershell
+   Copy-Item .env.production.example .env
+   notepad .env
+   ```
+   Key production settings in `.env`:
+   - `NODE_ENV=production`
+   - `HOST=127.0.0.1`, `PORT=3000`
+   - `TRUST_PROXY=true` (when behind Caddy or IIS ARR on localhost)
+   - `COOKIE_SECURE=true` (requires HTTPS via Caddy/IIS; set `false` **only** during temporary plain-HTTP LAN testing before TLS is enabled)
+   - `REPO_ROOT=C:\Ftp Services` (or configure dynamically in Admin Portal -> System Settings)
+
+---
+
+## 3. Initialize Native PostgreSQL Database
+
+Run the automated PostgreSQL initialization script as Administrator (auto-detects PostgreSQL 16/17 `psql.exe`, reads `PG_MIGRATOR_PASSWORD` and `PG_DATABASE` from `.env`, creates/updates `bursa_migrator` with `CREATEROLE`, and creates the `bursabrowser` database):
+
+```powershell
+cd C:\BursaBrowser
+.\deploy\windows\00-init-postgres.ps1
+```
+
+*(Migration `001_init_schemas_and_roles.sql` will automatically provision `bursa_app`, `bursa_audit_writer`, and `bursa_audit_reader` using the passwords in `.env`.)*
+
+---
+
+## 4. Build, Migrate & Seed (No `tsx` / No Docker)
+
+Run the deployment script to install dependencies, compile `shared`, `backend`, and `frontend/dist`, run compiled migrations (`npm run migrate:prod`), and seed the bootstrap `super_admin` (`npm run seed:prod`):
+
+```powershell
+.\deploy\windows\04-deploy-or-update.ps1
+```
+
+*(Optional: pass `-PruneDev` to remove `devDependencies` after compilation; runtime execution via `node backend/dist/server.js`, `migrate:prod`, and `seed:prod` requires only production dependencies.)*
+
+> **Important:** After initial login as `superadmin`, rotate the bootstrap password immediately and clear `BOOTSTRAP_SUPERADMIN_PASSWORD` from `.env`.
+
+---
+
+## 5. Dedicated Service Account & Read-Only NTFS ACLs
 
 Never run BursaBrowser as `LocalSystem` or `Administrator`. Run the provisioning script as Administrator:
 
@@ -77,7 +83,12 @@ $pw = Read-Host "Enter service account password" -AsSecureString
 .\deploy\windows\01-provision-service-account-and-ntfs.ps1 -ServicePassword $pw
 ```
 
-Verify that `svc_bursabrowser` has **only** `RX` (Read & Execute) and explicit Deny on `W,D,DC` for `C:\Ftp Services\`:
+This script:
+- Creates local user `svc_bursabrowser` and grants `SeServiceLogonRight`.
+- Grants strictly **Read & Execute (`RX`)** and explicit **Deny (`W,D,DC`)** on `C:\Ftp Services\`.
+- Grants `RX` on `C:\BursaBrowser\`, `Modify` on `C:\BursaBrowser\logs\`, and locks down `C:\BursaBrowser\.env` to `Administrators`, `SYSTEM`, and `svc_bursabrowser` (Read-only).
+
+Verify NTFS permissions on the repository:
 ```powershell
 icacls "C:\Ftp Services"
 ```
@@ -85,9 +96,9 @@ icacls "C:\Ftp Services"
 
 ---
 
-## 4. Windows Service Auto-Start Setup
+## 6. Windows Service Auto-Start Setup
 
-Install **NSSM** (Non-Sucking Service Manager) and register the `BursaBrowser` Windows Service:
+Install **NSSM** (Non-Sucking Service Manager, e.g. `C:\Tools\nssm\nssm.exe`) and register the `BursaBrowser` Windows Service:
 
 ```powershell
 .\deploy\windows\02-install-windows-service.ps1 `
@@ -97,28 +108,31 @@ Install **NSSM** (Non-Sucking Service Manager) and register the `BursaBrowser` W
 
 This configures:
 - **Startup type:** `SERVICE_AUTO_START` (automatic start on Windows Server reboot)
+- **Dependency:** Automatically waits for the local `postgresql-x64-*` Windows Service on boot
 - **Log rotation:** `C:\BursaBrowser\logs\bursabrowser-stdout.log` & `stderr.log` rotated online every 10 MB
 - **Crash recovery:** Automatic restart after 5 seconds
 
 ---
 
-## 5. HTTPS Reverse Proxy & Firewall
+## 7. HTTPS Reverse Proxy & Firewall
 
 1. **Option A — Caddy 2 (Recommended):**
-   - Copy `deploy\windows\Caddyfile` to `C:\Caddy\Caddyfile`, replace `files.example.com` (and internal PKI cert if offline), and run Caddy as a Windows Service.
+   - Copy `deploy\windows\Caddyfile` to `C:\Caddy\Caddyfile`, replace `files.example.com` (and uncomment `tls` with your internal PKI cert/key paths if offline/intranet).
+   - Register Caddy as an auto-start Windows Service via NSSM (`nssm install Caddy "C:\Caddy\caddy.exe" run --config "C:\Caddy\Caddyfile"`).
 2. **Option B — IIS + ARR:**
    - Install URL Rewrite + Application Request Routing (ARR), enable Proxy in ARR, set **Response Buffer Threshold = 0** (critical for streaming & HTTP Range downloads), and place `deploy\windows\iis-web.config` in the IIS site root.
 3. **Firewall Hardening:**
    ```powershell
    .\deploy\windows\03-configure-firewall.ps1
+   # Pass -AllowHttpRedirect if port 80 should accept HTTP->HTTPS redirects
    ```
-   Allows inbound TCP `443` and blocks external access to TCP `3000` (Node.js) and TCP `5432` (PostgreSQL).
+   Allows inbound TCP `443` and explicitly blocks external access to TCP `3000` (Node.js) and TCP `5432` (PostgreSQL).
 
 ---
 
-## 6. Health Check & Operational Monitoring
+## 8. Health Check & Operational Monitoring
 
-- **Health Endpoint:** `GET https://<host>/api/v1/health`
+- **Health Endpoint:** `GET https://<host>/api/v1/health` (or locally `http://127.0.0.1:3000/api/v1/health`)
   - Returns `200 OK` (`{"status":"healthy","checks":{"database":"up","repository":"readable"}}`) when PostgreSQL and `C:\Ftp Services` are healthy.
   - Returns `200 OK` (`status: "degraded"`) if `C:\Ftp Services` becomes unreadable, or `503 Service Unavailable` if PostgreSQL is unreachable.
 - **Operational Logs:**
@@ -127,17 +141,15 @@ This configures:
 
 ---
 
-## 7. Application Update Procedure
+## 9. Application Update Procedure (via `git pull`)
 
 1. Run a pre-upgrade backup (`.\deploy\windows\backup-bursabrowser.ps1`).
-2. Pull/stage new release artifacts into `C:\BursaBrowser\`.
-3. Stop service: `Stop-Service BursaBrowser`
-4. Install deps, rebuild, and apply forward-only migrations:
+2. Pull the latest release in `C:\BursaBrowser\`:
    ```powershell
    cd C:\BursaBrowser
-   npm ci --omit=dev
-   npm run build
-   npm run migrate
+   git pull origin main
    ```
-5. Start service: `Start-Service BursaBrowser`
-6. Verify `GET https://<host>/api/v1/health` returns `"status": "healthy"`.
+3. Run the automated update script (stops `BursaBrowser`, runs `npm ci`, `npm run build`, `npm run migrate:prod`, restarts `BursaBrowser`, and verifies `/api/v1/health`):
+   ```powershell
+   .\deploy\windows\04-deploy-or-update.ps1 -SkipSeed
+   ```

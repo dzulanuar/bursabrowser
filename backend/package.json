@@ -9,8 +9,10 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/server.js",
     "migrate": "tsx src/db/migrate.ts",
+    "migrate:prod": "node dist/db/migrate.js",
     "migrate:test": "tsx src/db/migrate.ts --test",
     "seed": "tsx src/db/seed.ts",
+    "seed:prod": "node dist/db/seed.js",
     "test": "vitest run"
   },
   "dependencies": {

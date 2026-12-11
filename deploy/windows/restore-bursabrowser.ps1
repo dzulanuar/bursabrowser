@@ -7,7 +7,7 @@
 param(
   [Parameter(Mandatory = $true)]
   [string]$BackupDir,
-  [string]$PgBinDir = "C:\Program Files\PostgreSQL\16\bin",
+  [string]$PgBinDir = "",
   [string]$PgHost = "127.0.0.1",
   [int]$PgPort = 5432,
   [string]$PgDatabase = "bursabrowser",
@@ -15,9 +15,11 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "_common.ps1")
 
-$pgRestore = Join-Path $PgBinDir "pg_restore.exe"
-$psql = Join-Path $PgBinDir "psql.exe"
+$resolvedPgBin = Resolve-PgBinDir -PgBinDir $PgBinDir -RequiredTool "pg_restore.exe"
+$pgRestore = Join-Path $resolvedPgBin "pg_restore.exe"
+$psql = Join-Path $resolvedPgBin "psql.exe"
 $manifestPath = Join-Path $BackupDir "SHA256SUMS.txt"
 
 if (-not (Test-Path $manifestPath)) {

@@ -9,7 +9,7 @@
 #>
 [CmdletBinding()]
 param(
-  [string]$PgBinDir = "C:\Program Files\PostgreSQL\16\bin",
+  [string]$PgBinDir = "",
   [string]$PgHost = "127.0.0.1",
   [int]$PgPort = 5432,
   [string]$PgDatabase = "bursabrowser",
@@ -20,11 +20,10 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "_common.ps1")
 
-$pgDump = Join-Path $PgBinDir "pg_dump.exe"
-if (-not (Test-Path $pgDump)) {
-  throw "pg_dump.exe not found at '$pgDump'."
-}
+$resolvedPgBin = Resolve-PgBinDir -PgBinDir $PgBinDir -RequiredTool "pg_dump.exe"
+$pgDump = Join-Path $resolvedPgBin "pg_dump.exe"
 
 $stamp = (Get-Date).ToUniversalTime().ToString("yyyyMMdd-HHmmssZ")
 $targetDir = Join-Path $BackupRoot $stamp

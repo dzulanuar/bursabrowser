@@ -68,9 +68,18 @@ icacls $RepoRoot /grant "${ServiceAccount}:(OI)(CI)(RX)" /T | Out-Null
 icacls $RepoRoot /deny "${ServiceAccount}:(OI)(CI)(W,D,DC)" | Out-Null
 
 Write-Host "[4/4] Configuring application & operational log directory ACLs on '$AppRoot'..."
+if (-not (Test-Path -LiteralPath $AppRoot)) {
+  throw "Application root '$AppRoot' does not exist."
+}
 $logDir = Join-Path $AppRoot "logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 icacls $AppRoot /grant "${ServiceAccount}:(OI)(CI)(RX)" | Out-Null
 icacls $logDir /grant "${ServiceAccount}:(OI)(CI)(M)" | Out-Null
+
+$envFile = Join-Path $AppRoot ".env"
+if (Test-Path -LiteralPath $envFile) {
+  Write-Host "  Restricting '$envFile' ACLs to Administrators, SYSTEM, and '$ServiceAccount' (Read-only)..."
+  icacls $envFile /inheritance:r /grant:r "Administrators:(F)" "SYSTEM:(F)" "${ServiceAccount}:(R)" | Out-Null
+}
 
 Write-Host "Provisioning complete. Verify effective permissions with: icacls `"$RepoRoot`""

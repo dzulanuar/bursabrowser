@@ -7,6 +7,8 @@
 [CmdletBinding()]
 param(
   [int]$HttpsPort = 443,
+  [int]$HttpPort = 80,
+  [switch]$AllowHttpRedirect,
   [int]$InternalAppPort = 3000,
   [int]$PostgresPort = 5432
 )
@@ -26,6 +28,16 @@ New-NetFirewallRule `
   -Protocol TCP `
   -LocalPort $HttpsPort `
   -Profile Domain,Private,Public | Out-Null
+
+if ($AllowHttpRedirect) {
+  New-NetFirewallRule `
+    -DisplayName "BursaBrowser - Allow Inbound HTTP Redirect ($HttpPort)" `
+    -Direction Inbound `
+    -Action Allow `
+    -Protocol TCP `
+    -LocalPort $HttpPort `
+    -Profile Domain,Private,Public | Out-Null
+}
 
 # Block direct external inbound access to Node.js backend (loopback only)
 New-NetFirewallRule `

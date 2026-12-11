@@ -24,13 +24,15 @@ BursaBrowser is a self-hosted, enterprise **read-only** file distribution portal
 - [API Endpoint Specification](docs/04-api-specification.md)
 - [Security Design Document](docs/05-security-design.md)
 - [Development Roadmap](docs/06-development-roadmap.md)
-- [Windows Server Deployment Guide](docs/07-windows-server-deployment.md)
+- [Windows Server Deployment Guide (No Docker)](docs/07-windows-server-deployment.md)
 - [Backup and Recovery Guide](docs/08-backup-and-recovery.md)
 - [Development Progress Tracker](PROGRESS.md)
 
 ---
 
 ## Local Development Setup (Docker PostgreSQL)
+
+Docker is maintained for **local development and automated testing only**. Production on Windows Server runs natively without Docker.
 
 ### Prerequisites
 - Node.js 20.11+ (Node.js 22 LTS recommended for Windows Server production)
@@ -42,7 +44,7 @@ BursaBrowser is a self-hosted, enterprise **read-only** file distribution portal
 # 1. Start PostgreSQL 16 container (creates bursabrowser + bursabrowser_test DBs)
 docker compose up -d --wait
 
-# 2. Configure environment variables
+# 2. Configure development environment variables
 Copy-Item .env.example .env
 
 # 3. Install dependencies
@@ -63,16 +65,46 @@ npm test
 - `npm run dev:backend` — Start Fastify API (`http://127.0.0.1:3000`)
 - `npm run dev:frontend` — Start React/Vite dev server (`http://127.0.0.1:5173`, proxying `/api`)
 - `npm run build` — Build `shared`, `backend`, and `frontend/dist` (served directly by Fastify in production)
-- `npm run start --workspace=backend` — Run compiled production server (`backend/dist/server.js`)
-- `npm run migrate` / `npm run migrate:test` — Apply pending PostgreSQL migrations
+- `npm start` — Run compiled production server (`backend/dist/server.js`)
+- `npm run migrate` / `npm run migrate:test` — Apply pending PostgreSQL migrations in dev/test (via `tsx`)
+- `npm run migrate:prod` / `npm run seed:prod` — Run compiled migrations/seed via `node` (no `tsx` required)
 - `npm test` — Run full Vitest automated integration & acceptance suite
 
 ---
 
-## Windows Server Deployment Artifacts
+## Windows Server Production Deployment (No Docker)
 
-- [01-provision-service-account-and-ntfs.ps1](deploy/windows/01-provision-service-account-and-ntfs.ps1) — Least-privilege `svc_bursabrowser` account & Read-Only NTFS ACLs on `C:\Ftp Services\`
-- [02-install-windows-service.ps1](deploy/windows/02-install-windows-service.ps1) — Auto-start Windows Service setup via NSSM with online log rotation
+Production runs directly on Windows Server using **Node.js 22 LTS**, **native PostgreSQL 16/17**, **NSSM**, and **Caddy 2 / IIS ARR**:
+
+```powershell
+# 1. Configure production environment (.env) from .env.production.example
+Copy-Item .env.production.example .env
+
+# 2. Initialize native Windows PostgreSQL role & database
+.\deploy\windows\00-init-postgres.ps1
+
+# 3. Install deps, compile shared/backend/frontend, run compiled migrations & seed
+.\deploy\windows\04-deploy-or-update.ps1
+
+# 4. Create least-privilege svc_bursabrowser account & Read-Only NTFS ACLs
+$pw = Read-Host "Enter service account password" -AsSecureString
+.\deploy\windows\01-provision-service-account-and-ntfs.ps1 -ServicePassword $pw
+
+# 5. Register & start BursaBrowser Windows Service via NSSM
+.\deploy\windows\02-install-windows-service.ps1 -ServicePasswordPlain "<SAME_SERVICE_PASSWORD>"
+
+# 6. Harden Windows Defender Firewall (HTTPS 443 only)
+.\deploy\windows\03-configure-firewall.ps1
+```
+
+See [Windows Server Deployment Guide](docs/07-windows-server-deployment.md) for full reverse-proxy, TLS, and `git pull` upgrade instructions.
+
+### Windows Server Deployment Artifacts
+- [_common.ps1](deploy/windows/_common.ps1) — Shared PowerShell helpers (`.env` parsing, PostgreSQL version auto-detection)
+- [00-init-postgres.ps1](deploy/windows/00-init-postgres.ps1) — Native Windows PostgreSQL `bursa_migrator` role & `bursabrowser` database setup
+- [01-provision-service-account-and-ntfs.ps1](deploy/windows/01-provision-service-account-and-ntfs.ps1) — Least-privilege `svc_bursabrowser` account, Read-Only NTFS ACLs on `C:\Ftp Services\`, and `.env` ACL lockdown
+- [02-install-windows-service.ps1](deploy/windows/02-install-windows-service.ps1) — Auto-start Windows Service setup via NSSM with PostgreSQL dependency and online log rotation
 - [03-configure-firewall.ps1](deploy/windows/03-configure-firewall.ps1) — Windows Defender Firewall rules (HTTPS `443` only)
+- [04-deploy-or-update.ps1](deploy/windows/04-deploy-or-update.ps1) — Zero-Docker build, compiled migration/seed, service restart, and `/api/v1/health` verification
 - [Caddyfile](deploy/windows/Caddyfile) & [iis-web.config](deploy/windows/iis-web.config) — TLS reverse proxy configurations for streaming & HTTP Range downloads
 - [backup-bursabrowser.ps1](deploy/windows/backup-bursabrowser.ps1) & [restore-bursabrowser.ps1](deploy/windows/restore-bursabrowser.ps1) — Checksum-verified DB & immutable audit archive backup/restore

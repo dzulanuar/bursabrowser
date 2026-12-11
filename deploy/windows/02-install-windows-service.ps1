@@ -20,16 +20,31 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. (Join-Path $PSScriptRoot "_common.ps1")
+
+$NodeExePath = Resolve-ExecutablePath -PreferredPath $NodeExePath -CommandName "node.exe" -FallbackPaths @(
+  "C:\Program Files\nodejs\node.exe"
+)
+$NssmPath = Resolve-ExecutablePath -PreferredPath $NssmPath -CommandName "nssm.exe" -FallbackPaths @(
+  "C:\Tools\nssm\nssm.exe",
+  "C:\Program Files\nssm\win64\nssm.exe",
+  "C:\Program Files\nssm\nssm.exe"
+)
 
 $entryScript = Join-Path $AppRoot "backend\dist\server.js"
+$frontendIndex = Join-Path $AppRoot "frontend\dist\index.html"
+$envFile = Join-Path $AppRoot ".env"
 $logDir = Join-Path $AppRoot "logs"
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 
-if (-not (Test-Path $NodeExePath)) {
-  throw "Node.js executable not found at '$NodeExePath'."
+if (-not (Test-Path -LiteralPath $entryScript)) {
+  throw "Built backend entrypoint not found at '$entryScript'. Run 'npm run build' (or 04-deploy-or-update.ps1) first."
 }
-if (-not (Test-Path $entryScript)) {
-  throw "Built backend entrypoint not found at '$entryScript'. Run 'npm run build' first."
+if (-not (Test-Path -LiteralPath $frontendIndex)) {
+  throw "Built frontend assets not found at '$frontendIndex'. Run 'npm run build' first."
+}
+if (-not (Test-Path -LiteralPath $envFile)) {
+  throw "Missing production configuration file '$envFile'."
 }
 
 $existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
@@ -47,6 +62,12 @@ Write-Host "Installing Windows Service '$ServiceName'..."
 & $NssmPath set $ServiceName Start SERVICE_AUTO_START
 & $NssmPath set $ServiceName ObjectName $ServiceAccount $ServicePasswordPlain
 
+$pgService = Find-PostgresServiceName
+if ($pgService) {
+  Write-Host "  Linking service dependency on '$pgService'..."
+  & $NssmPath set $ServiceName DependOnService $pgService
+}
+
 # Operational logging & rotation (10 MB per file, rotated online)
 & $NssmPath set $ServiceName AppStdout (Join-Path $logDir "bursabrowser-stdout.log")
 & $NssmPath set $ServiceName AppStderr (Join-Path $logDir "bursabrowser-stderr.log")
@@ -60,4 +81,6 @@ Write-Host "Installing Windows Service '$ServiceName'..."
 
 Write-Host "Starting '$ServiceName'..."
 & $NssmPath start $ServiceName
+$svcObj = Get-Service -Name $ServiceName
+$svcObj.WaitForStatus("Running", [TimeSpan]::FromSeconds(20))
 Get-Service -Name $ServiceName
