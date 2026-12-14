@@ -26,11 +26,22 @@ BursaBrowser runs **natively on Windows Server** (Node.js + Windows Service via 
 
 ---
 
-## 2. Clone Application & Configure `.env`
+## 2. Deploy Application Files & Configure `.env`
 
-1. Clone or deploy BursaBrowser to `C:\BursaBrowser\`:
+1. **Option A — Via Git:**
    ```powershell
    git clone <REPO_URL> C:\BursaBrowser
+   cd C:\BursaBrowser
+   ```
+   **Option B — Via Release Bundle ZIP (no Git required on server):**
+   Generate a clean deployment archive on your build workstation:
+   ```powershell
+   .\deploy\windows\build-release-bundle.ps1
+   # Pass -IncludeNodeModules if the Windows Server has no internet/npm access
+   ```
+   Copy the generated `dist\BursaBrowser-windows-deploy-*.zip` to the Windows Server and extract it to `C:\BursaBrowser\`:
+   ```powershell
+   Expand-Archive -Path .\BursaBrowser-windows-deploy-*.zip -DestinationPath C:\BursaBrowser -Force
    cd C:\BursaBrowser
    ```
 2. Create `C:\BursaBrowser\.env` from `.env.production.example` and replace every `<CHANGE_ME_...>` placeholder with strong, unique secrets:
@@ -120,7 +131,12 @@ This configures:
    - Copy `deploy\windows\Caddyfile` to `C:\Caddy\Caddyfile`, replace `files.example.com` (and uncomment `tls` with your internal PKI cert/key paths if offline/intranet).
    - Register Caddy as an auto-start Windows Service via NSSM (`nssm install Caddy "C:\Caddy\caddy.exe" run --config "C:\Caddy\Caddyfile"`).
 2. **Option B — IIS + ARR:**
-   - Install URL Rewrite + Application Request Routing (ARR), enable Proxy in ARR, set **Response Buffer Threshold = 0** (critical for streaming & HTTP Range downloads), and place `deploy\windows\iis-web.config` in the IIS site root.
+   - Install **IIS (Web Server)**, **URL Rewrite 2.1**, and **Application Request Routing (ARR) 3.0**.
+   - Run the automated IIS + ARR configuration script as Administrator (enables ARR proxy, sets `responseBufferLimit = 0` for streaming & HTTP Range downloads, adds `HTTP_X_FORWARDED_PROTO` to `allowedServerVariables` to prevent HTTP `500.50`, and copies `deploy\windows\iis-web.config` to `C:\inetpub\bursabrowser\web.config`):
+     ```powershell
+     .\deploy\windows\05-configure-iis-arr.ps1 -CreateOrUpdateSite -HostName "files.example.com" -CertThumbprint "<YOUR_TLS_CERT_THUMBPRINT>"
+     ```
+     *(Omit `-CertThumbprint` to bind your certificate manually in IIS Manager on port `443`, or omit `-CreateOrUpdateSite` to only configure ARR/allowedServerVariables and write `web.config`.)*
 3. **Firewall Hardening:**
    ```powershell
    .\deploy\windows\03-configure-firewall.ps1

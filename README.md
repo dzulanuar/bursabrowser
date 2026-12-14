@@ -106,5 +106,7 @@ See [Windows Server Deployment Guide](docs/07-windows-server-deployment.md) for 
 - [02-install-windows-service.ps1](deploy/windows/02-install-windows-service.ps1) — Auto-start Windows Service setup via NSSM with PostgreSQL dependency and online log rotation
 - [03-configure-firewall.ps1](deploy/windows/03-configure-firewall.ps1) — Windows Defender Firewall rules (HTTPS `443` only)
 - [04-deploy-or-update.ps1](deploy/windows/04-deploy-or-update.ps1) — Zero-Docker build, compiled migration/seed, service restart, and `/api/v1/health` verification
+- [05-configure-iis-arr.ps1](deploy/windows/05-configure-iis-arr.ps1) — Automated IIS + ARR proxy, `responseBufferLimit=0`, `HTTP_X_FORWARDED_PROTO` allowed server variable, and `web.config` setup
+- [build-release-bundle.ps1](deploy/windows/build-release-bundle.ps1) — Packages a clean Docker-free Windows Server deployment ZIP bundle (`dist/`)
 - [Caddyfile](deploy/windows/Caddyfile) & [iis-web.config](deploy/windows/iis-web.config) — TLS reverse proxy configurations for streaming & HTTP Range downloads
 - [backup-bursabrowser.ps1](deploy/windows/backup-bursabrowser.ps1) & [restore-bursabrowser.ps1](deploy/windows/restore-bursabrowser.ps1) — Checksum-verified DB & immutable audit archive backup/restore
