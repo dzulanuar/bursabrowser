@@ -27,7 +27,7 @@ if (-not $existing) {
   New-LocalUser -Name $ServiceAccount `
     -Password $ServicePassword `
     -FullName "BursaBrowser Service Account" `
-    -Description "Least-privilege read-only service account for BursaBrowser" `
+    -Description "BursaBrowser read-only service account" `
     -PasswordNeverExpires `
     -UserMayNotChangePassword | Out-Null
   Write-Host "  Created user $ServiceAccount."
@@ -44,9 +44,16 @@ $sid = (New-Object System.Security.Principal.NTAccount($ServiceAccount)).Transla
 $infContent = Get-Content $tempInf
 $updated = $false
 $newContent = foreach ($line in $infContent) {
-  if ($line -match "^SeServiceLogonRight\s*=") {
+  if ($line -match "^SeServiceLogonRight\s*=\s*(.*)$") {
     $updated = $true
-    if ($line -notmatch [regex]::Escape($sid)) { "$line,*$sid" } else { $line }
+    $existingVal = $matches[1].Trim()
+    if (-not $existingVal) {
+      "SeServiceLogonRight = *$sid"
+    } elseif ($existingVal -notmatch [regex]::Escape($sid)) {
+      "$line,*$sid"
+    } else {
+      $line
+    }
   } else {
     $line
   }
