@@ -15,12 +15,28 @@ param(
   [string]$NodeExePath = "C:\Program Files\nodejs\node.exe",
   [string]$NssmPath = "nssm.exe",
   [string]$ServiceAccount = ".\svc_bursabrowser",
-  [Parameter(Mandatory = $true)]
-  [string]$ServicePasswordPlain
+  [SecureString]$ServicePassword,
+  [string]$ServicePasswordPlain = ""
 )
 
 $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "_common.ps1")
+
+if (-not $ServicePasswordPlain) {
+  if ($ServicePassword -and $ServicePassword.Length -gt 0) {
+    $ServicePasswordPlain = ConvertFrom-SecureStringToPlainText -Secure $ServicePassword
+  } else {
+    $promptedSecure = Read-Host "Enter password for Windows Service account '$ServiceAccount'" -AsSecureString
+    if (-not $promptedSecure -or $promptedSecure.Length -eq 0) {
+      throw "Service account password cannot be empty."
+    }
+    $ServicePasswordPlain = ConvertFrom-SecureStringToPlainText -Secure $promptedSecure
+  }
+}
+
+if (-not $ServicePasswordPlain) {
+  throw "Service account password cannot be empty."
+}
 
 $NodeExePath = Resolve-ExecutablePath -PreferredPath $NodeExePath -CommandName "node.exe" -FallbackPaths @(
   "C:\Program Files\nodejs\node.exe"
@@ -81,6 +97,7 @@ if ($pgService) {
 
 Write-Host "Starting '$ServiceName'..."
 & $NssmPath start $ServiceName
+$ServicePasswordPlain = $null
 $svcObj = Get-Service -Name $ServiceName
 $svcObj.WaitForStatus("Running", [TimeSpan]::FromSeconds(20))
 Get-Service -Name $ServiceName

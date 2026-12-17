@@ -114,8 +114,9 @@ Install **NSSM** (Non-Sucking Service Manager, e.g. `C:\Tools\nssm\nssm.exe`) an
 ```powershell
 .\deploy\windows\02-install-windows-service.ps1 `
   -NssmPath "C:\Tools\nssm\nssm.exe" `
-  -ServicePasswordPlain "<SAME_SERVICE_PASSWORD>"
+  -ServicePassword $pw
 ```
+*(If `-ServicePassword` / `$pw` is omitted — for example in a new PowerShell session — the script prompts securely for the `svc_bursabrowser` password.)*
 
 This configures:
 - **Startup type:** `SERVICE_AUTO_START` (automatic start on Windows Server reboot)

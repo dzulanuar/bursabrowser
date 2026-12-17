@@ -90,8 +90,8 @@ Copy-Item .env.production.example .env
 $pw = Read-Host "Enter service account password" -AsSecureString
 .\deploy\windows\01-provision-service-account-and-ntfs.ps1 -ServicePassword $pw
 
-# 5. Register & start BursaBrowser Windows Service via NSSM
-.\deploy\windows\02-install-windows-service.ps1 -ServicePasswordPlain "<SAME_SERVICE_PASSWORD>"
+# 5. Register & start BursaBrowser Windows Service via NSSM (prompts securely if -ServicePassword is omitted)
+.\deploy\windows\02-install-windows-service.ps1 -ServicePassword $pw
 
 # 6. Harden Windows Defender Firewall (HTTPS 443 only)
 .\deploy\windows\03-configure-firewall.ps1
