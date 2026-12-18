@@ -57,6 +57,7 @@ Write-Host "[2/5] Enabling ARR proxy with streaming (responseBufferLimit=0)..."
   /enabled:"True" `
   /preserveHostHeader:"True" `
   /reverseRewriteHostInResponseHeaders:"False" `
+  /includePortInXForwardedFor:"False" `
   /responseBufferLimit:"0" `
   /commit:apphost | Out-Null
 if ($LASTEXITCODE -ne 0) {

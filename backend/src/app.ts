@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -53,6 +54,29 @@ export interface AppServices {
 export interface BuiltApp {
   app: FastifyInstance;
   services: AppServices;
+}
+
+export function normalizeClientIp(rawIp: string | undefined): string {
+  const trimmed = (rawIp ?? '').trim();
+  if (!trimmed) return '127.0.0.1';
+
+  let candidate = trimmed;
+  // Strip bracketed IPv6 + optional :port (e.g. "[::1]:58872" -> "::1")
+  const bracketedMatch = /^\[([^\]]+)\](?::\d+)?$/.exec(candidate);
+  if (bracketedMatch?.[1]) {
+    candidate = bracketedMatch[1];
+  } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(candidate)) {
+    // Strip IPv4 :port (e.g. "127.0.0.1:58872" -> "127.0.0.1")
+    candidate = candidate.slice(0, candidate.lastIndexOf(':'));
+  }
+
+  // Strip IPv6 zone identifier if present (e.g. "fe80::1%12" -> "fe80::1")
+  const zoneIdx = candidate.indexOf('%');
+  if (zoneIdx !== -1 && candidate.includes(':')) {
+    candidate = candidate.slice(0, zoneIdx);
+  }
+
+  return net.isIP(candidate) ? candidate : '127.0.0.1';
 }
 
 export async function buildApp(
@@ -147,7 +171,7 @@ export async function buildApp(
     const requestId = String(request.id);
     reply.header('X-Request-Id', requestId);
     request.requestMeta = {
-      sourceIp: request.ip || '127.0.0.1',
+      sourceIp: normalizeClientIp(request.ip),
       userAgent: String(request.headers['user-agent'] ?? 'unknown'),
       requestId
     };
